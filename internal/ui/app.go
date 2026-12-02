@@ -149,6 +149,7 @@ type Model struct {
 	// (bandCols applies them); dragSeam is the boundary a press is holding
 	seamDrag  map[int][]int
 	dragSeam  int
+	hidden    [paneCount]bool // ide, git and shell can be hidden
 	dragLastX int
 	terms     map[string]*claudeSession // interactive claude per directory
 	// the shell pane is tabbed: the shell itself, the repo's setup script
@@ -331,6 +332,7 @@ func New(cfg *config.Config, root string) Model {
 		ide:           ide.New(zones, cfg.Icons()),
 		seamDrag:      map[int][]int{},
 		dragSeam:      -1,
+		hidden:        hiddenPanes(cfg),
 		terms:         map[string]*claudeSession{},
 		agentPrompt:   map[string]string{},
 		termTabs:      map[string][]*termTab{},
@@ -2041,6 +2043,10 @@ func (m Model) keyMain(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case ",":
 		return m.openSettings()
 
+	case "I", "G", "S":
+		m.togglePane(map[string]int{"I": paneIDE, "G": paneDiff, "S": paneTerm}[k.String()])
+		return m, nil
+
 	case "v":
 		return m.openDetail()
 
@@ -2112,7 +2118,20 @@ const (
 // paneEnabled reports whether a pane can hold focus: claude, git and the shell
 // all need a worktree to work in, so with none checked out the issues list is
 // the only pane there is.
-func (m Model) paneEnabled(p int) bool { return p == paneIssues || m.claudeDir() != "" }
+func (m Model) paneEnabled(p int) bool {
+	return p == paneIssues || (m.claudeDir() != "" && m.paneShown(p))
+}
+
+// togglePane shows or hides the ide, git or shell pane for this session. The
+// seams dragged so far were measured against the old columns, so they go.
+func (m *Model) togglePane(p int) {
+	m.hidden[p] = !m.hidden[p]
+	m.seamDrag = map[int][]int{}
+	if m.hidden[m.pane] {
+		m.pane = paneIssues
+	}
+	m.resize()
+}
 
 // cyclePane is the pane delta steps from the current one, skipping any that
 // have no worktree behind them.
@@ -2974,29 +2993,15 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 // seamPairs are the current layout's vertical seams as the zones either side
 // of each; a seam's index is the boundary it moves in bandCols' columns.
 func (m Model) seamPairs() [][2]string {
-	switch m.layoutMode() {
-	case layFour:
-		return [][2]string{
-			{"pane:issues", "pane:claude"},
-			{"pane:claude", "pane:ide"},
-			{"pane:ide", "pane:diff"},
-			{"pane:diff", "pane:term"},
-		}
-	case layCols:
-		return [][2]string{
-			{"pane:issues", "pane:claude"},
-			{"pane:claude", "pane:ide"},
-			{"pane:ide", "pane:diff"},
-		}
-	case layStack:
-		// the issues strip sits above the band; only the work panes share
-		// vertical seams
-		return [][2]string{
-			{"pane:claude", "pane:ide"},
-			{"pane:ide", "pane:diff"},
-		}
+	// in the stacked layout the issues strip sits above the band, so only
+	// the work panes share vertical seams; a stacked column is reached by
+	// its top pane
+	spec, _ := m.bandSpec()
+	var pairs [][2]string
+	for i := 1; i < len(spec); i++ {
+		pairs = append(pairs, [2]string{paneZoneID(spec[i-1][0]), paneZoneID(spec[i][0])})
 	}
-	return nil
+	return pairs
 }
 
 // seamAt reports which seam the pointer is on: the border columns between

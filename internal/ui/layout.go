@@ -113,40 +113,37 @@ func (m Model) layout() layout {
 		avail = 12
 	}
 
-	switch l.mode {
-	case layStack:
-		topH, bottomH := stackHeights(avail, m.pane == paneIssues)
-		gitH, termH := splitRight(bottomH)
-		cols := m.bandCols(w)
-		l.issues = box{w, topH}
-		l.claude = box{cols[0], bottomH}
-		l.ide = box{cols[1], bottomH}
-		l.git = box{cols[2], gitH}
-		l.term = box{cols[2], termH}
-
-	case layCols:
-		gitH, termH := splitRight(avail)
-		cols := m.bandCols(w)
-		l.issues = box{cols[0], avail}
-		l.claude = box{cols[1], avail}
-		l.ide = box{cols[2], avail}
-		l.git = box{cols[3], gitH}
-		l.term = box{cols[3], termH}
-
-	case layFour:
-		cols := m.bandCols(w)
-		l.issues = box{cols[0], avail}
-		l.claude = box{cols[1], avail}
-		l.ide = box{cols[2], avail}
-		l.git = box{cols[3], avail}
-		l.term = box{cols[4], avail}
-
-	default:
+	if l.mode == layTable {
 		h := m.height - docStyle.GetVerticalFrameSize() - 4 - m.filterRows()
 		if h < 3 {
 			h = 3
 		}
 		l.issues = box{w, h}
+		return l
+	}
+	bandH := avail
+	if l.mode == layStack {
+		var topH int
+		topH, bandH = stackHeights(avail, m.pane == paneIssues)
+		l.issues = box{w, topH}
+	}
+	spec, _ := m.bandSpec()
+	cols := m.bandCols(w)
+	for i, c := range spec {
+		if len(c) == 2 { // git over shell
+			gitH, termH := splitRight(bandH)
+			*l.of(c[0]) = box{cols[i], gitH}
+			*l.of(c[1]) = box{cols[i], termH}
+		} else {
+			*l.of(c[0]) = box{cols[i], bandH}
+		}
+	}
+	// a hidden pane isn't drawn, but its sessions and widgets still get
+	// sized from here: claude's box keeps them sane until it shows again
+	for _, p := range []int{paneIDE, paneDiff, paneTerm} {
+		if !m.paneShown(p) {
+			*l.of(p) = l.claude
+		}
 	}
 	return l
 }
@@ -157,24 +154,30 @@ func (m Model) layout() layout {
 // the band is the work panes under the issues strip; in the column layouts
 // the issues list is its first column.
 func (m Model) bandCols(w int) []int {
-	var cols []int
-	switch m.layoutMode() {
-	case layStack:
-		lw, ew := w*36/100, w*32/100
-		cols = []int{lw, ew, w - lw - ew}
-	case layCols:
-		iw := m.issuesColWidth(clampW(w*32/100, 50, 72), w)
-		rest := w - iw
-		cw, ew := rest*38/100, rest*30/100
-		cols = []int{iw, cw, ew, rest - cw - ew}
-	case layFour:
-		iw := m.issuesColWidth(clampW(w*26/100, 50, 64), w)
-		rest := w - iw
-		cw, ew, gw := rest*28/100, rest*26/100, rest*24/100
-		cols = []int{iw, cw, ew, gw, rest - cw - ew - gw}
-	default:
+	spec, wts := m.bandSpec()
+	if spec == nil {
 		return nil
 	}
+	cols := make([]int, len(spec))
+	from, rest := 0, w
+	switch m.layoutMode() {
+	case layCols:
+		cols[0] = m.issuesColWidth(clampW(w*32/100, 50, 72), w)
+		from, rest = 1, w-cols[0]
+	case layFour:
+		cols[0] = m.issuesColWidth(clampW(w*26/100, 50, 64), w)
+		from, rest = 1, w-cols[0]
+	}
+	sum := 0
+	for _, x := range wts {
+		sum += x
+	}
+	left := rest
+	for i := from; i < len(cols)-1; i++ {
+		cols[i] = rest * wts[i] / sum
+		left -= cols[i]
+	}
+	cols[len(cols)-1] = left
 	for b, d := range m.seamDrag[m.layoutMode()] {
 		if b >= len(cols)-1 {
 			break
@@ -279,9 +282,70 @@ func (m Model) issuesColWidth(base, w int) int {
 // workFloor is the band the work panes cannot spare: enough that the smallest
 // column share stays at minWorkCol once the rest is divided up.
 func (m Model) workFloor() int {
-	share := 30 // ide's cut, the smallest of three columns (layCols)
-	if m.layoutMode() == layFour {
-		share = 22 // the shell's, the smallest of four
+	_, wts := m.bandSpec()
+	sum, least := 0, 100
+	for _, x := range wts {
+		if x > 0 { // the issues column's 0: it isn't a work pane
+			sum += x
+			least = min(least, x)
+		}
 	}
-	return (minWorkCol*100 + share - 1) / share
+	return (minWorkCol*sum + least - 1) / least
+}
+
+// paneShown reports whether a pane is drawn: the ide, git and shell panes can
+// each be hidden (config panes, or a toggle on the issues list) and their
+// space goes to the panes that remain.
+func (m Model) paneShown(p int) bool { return !m.hidden[p] }
+
+// bandSpec is the main band's columns for the current mode — the panes
+// stacked in each, top first — and each column's share of the width the
+// issues column leaves (the issues column itself is sized by issuesColWidth,
+// so its share is 0). Hidden panes drop out and the rest split their room.
+func (m Model) bandSpec() (cols [][]int, wts []int) {
+	add := func(wt int, panes ...int) {
+		var shown []int
+		for _, p := range panes {
+			if m.paneShown(p) {
+				shown = append(shown, p)
+			}
+		}
+		if len(shown) > 0 {
+			cols = append(cols, shown)
+			wts = append(wts, wt)
+		}
+	}
+	switch m.layoutMode() {
+	case layStack:
+		add(36, paneClaude)
+		add(32, paneIDE)
+		add(32, paneDiff, paneTerm)
+	case layCols:
+		add(0, paneIssues)
+		add(38, paneClaude)
+		add(30, paneIDE)
+		add(32, paneDiff, paneTerm)
+	case layFour:
+		add(0, paneIssues)
+		add(28, paneClaude)
+		add(26, paneIDE)
+		add(24, paneDiff)
+		add(22, paneTerm)
+	}
+	return cols, wts
+}
+
+// of is the box a pane is drawn in.
+func (l *layout) of(p int) *box {
+	switch p {
+	case paneClaude:
+		return &l.claude
+	case paneIDE:
+		return &l.ide
+	case paneDiff:
+		return &l.git
+	case paneTerm:
+		return &l.term
+	}
+	return &l.issues
 }

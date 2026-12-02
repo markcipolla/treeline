@@ -121,3 +121,40 @@ func TestColumnLayoutPanesShareAHeight(t *testing.T) {
 		}
 	}
 }
+
+// TestHiddenPanesGiveUpTheirColumns: hiding the ide, git or shell pane takes
+// its title off the screen and hands its width to the panes left, in every
+// arrangement, without the view spilling past the terminal.
+func TestHiddenPanesGiveUpTheirColumns(t *testing.T) {
+	for _, width := range []int{160, 200, 300} {
+		for _, hide := range [][]int{{paneIDE}, {paneDiff}, {paneTerm}, {paneDiff, paneTerm}, {paneIDE, paneDiff, paneTerm}} {
+			m := withIssues(newTestModel(t, width))
+			m.height = 44
+			for _, p := range hide {
+				m.togglePane(p)
+			}
+			if !m.selectWorktree(m.wts[1].Path) {
+				t.Fatal("no row for the second worktree")
+			}
+			m.syncPanes()
+			view := ansiRE.ReplaceAllString(m.View(), "")
+			for _, line := range strings.Split(view, "\n") {
+				if w := lipgloss.Width(line); w > width {
+					t.Fatalf("%d cols, hiding %v: a line is %d cols wide", width, hide, w)
+				}
+			}
+			titles := map[int]string{paneIDE: "│ ide", paneDiff: "│ git", paneTerm: "│ shell"}
+			for _, p := range hide {
+				if strings.Contains(view, titles[p]) {
+					t.Errorf("%d cols: hidden pane %q still drawn", width, titles[p])
+				}
+				if m.paneEnabled(p) {
+					t.Errorf("%d cols: hidden pane %d can still take focus", width, p)
+				}
+			}
+			if l := m.layout(); l.claude.w <= m.layout().issues.w/4 {
+				t.Errorf("%d cols: balance did not grow (%d)", width, l.claude.w)
+			}
+		}
+	}
+}

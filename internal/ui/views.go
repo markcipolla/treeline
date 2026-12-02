@@ -231,6 +231,9 @@ func (m Model) viewMain() string {
 	}
 
 	bindings := []key.Binding{keyOpen, keyJump, keyView, keyNew, keySearchL, keyDelete, keyRefresh, keyFilter, keySettingsK}
+	if m.threePane() {
+		bindings = append(bindings, keyPanes)
+	}
 	if !m.authed {
 		bindings = append(bindings, keyAuth)
 	}
@@ -403,13 +406,20 @@ func (m Model) viewPanels() string {
 	term := m.mark("pane:term",
 		m.workPart(l.term, m.pane == paneTerm, termTitle, termBody))
 
-	switch l.mode {
-	case layFour:
-		return frame(band{{issues}, {claude}, {ide}, {git}, {term}})
-	case layCols:
-		return frame(band{{issues}, {claude}, {ide}, {git, term}})
+	parts := map[int]panePart{paneIssues: issues, paneClaude: claude, paneIDE: ide, paneDiff: git, paneTerm: term}
+	spec, _ := m.bandSpec()
+	var work band
+	for _, c := range spec {
+		var col paneCol
+		for _, p := range c {
+			col = append(col, parts[p])
+		}
+		work = append(work, col)
 	}
-	return frame(band{{issues}}, band{{claude}, {ide}, {git, term}})
+	if l.mode == layStack {
+		return frame(band{{issues}}, work)
+	}
+	return frame(work)
 }
 
 // idePart is the ide pane as a panePart: workPart's chrome with the
