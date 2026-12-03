@@ -693,7 +693,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		for _, k := range msg.kinds {
 			if findTab(tabs, k) == nil {
-				tabs = append(tabs, &termTab{kind: k})
+				tabs = addShellTab(tabs, &termTab{kind: k})
 			}
 		}
 		m.termTabs[msg.dir] = tabs
@@ -2285,8 +2285,8 @@ func (m Model) termTabsFor(dir string) []*termTab {
 	}
 	_, wantSetup := m.setupRepo()
 	if t := findTab(tabs, "setup"); wantSetup && t == nil {
-		// setup leads the row: setup │ shell │ shell │ +
-		tabs = append([]*termTab{{kind: "setup"}}, tabs...)
+		// setup trails the row, drawn at the far right: shell │ shell │ + … setup
+		tabs = append(tabs, &termTab{kind: "setup"})
 	} else if !wantSetup && t != nil && t.sess == nil {
 		// checkbox turned off and nothing running: the tab goes again
 		for i, tab := range tabs {
@@ -2376,25 +2376,26 @@ func (m *Model) ensureTermTab() tea.Cmd {
 	return waitClaudeTerm(s)
 }
 
-// showSetupTab brings the shell pane's setup tab to the front the moment a
-// worktree is created. The script stays behind the tab's banner: a setup hook
-// can run long, or leave a server up, so it waits to be asked for.
+// showSetupTab gives a just-created worktree its setup tab, last in the row;
+// the shell stays in front. The script stays behind the tab's banner: a setup
+// hook can run long, or leave a server up, so it waits to be asked for.
 func (m *Model) showSetupTab(dir string) {
 	tabs := m.termTabs[dir]
 	if len(tabs) == 0 {
 		tabs = []*termTab{{kind: "shell"}}
 	}
-	t := findTab(tabs, "setup")
-	if t == nil {
-		t = &termTab{kind: "setup"}
-		tabs = append([]*termTab{t}, tabs...)
+	if findTab(tabs, "setup") == nil {
+		tabs = append(tabs, &termTab{kind: "setup"})
 	}
 	m.termTabs[dir] = tabs
-	for i, tab := range tabs {
-		if tab == t {
-			m.termSel[dir] = i
-		}
+}
+
+// addShellTab adds a shell tab ahead of the setup tab, which always stays last.
+func addShellTab(tabs []*termTab, t *termTab) []*termTab {
+	if n := len(tabs); n > 0 && tabs[n-1].kind == "setup" {
+		return append(tabs[:n-1:n-1], t, tabs[n-1])
 	}
+	return append(tabs, t)
 }
 
 // setupTab is the selected worktree's setup tab and the repo whose scripts
@@ -2486,9 +2487,14 @@ func (m *Model) addTermTab(dir string) tea.Cmd {
 	if n > 9 {
 		return nil // enough shells for one worktree
 	}
-	tabs = append(tabs, &termTab{kind: fmt.Sprintf("shell%d", n)})
+	t := &termTab{kind: fmt.Sprintf("shell%d", n)}
+	tabs = addShellTab(tabs, t)
 	m.termTabs[dir] = tabs
-	m.termSel[dir] = len(tabs) - 1
+	for i, tab := range tabs {
+		if tab == t {
+			m.termSel[dir] = i
+		}
+	}
 	return m.ensureTermTab()
 }
 
