@@ -474,7 +474,7 @@ func (m Model) workPart(b box, focused bool, title, body string) panePart {
 func termTabZoneID(i int) string { return "termtab:" + strconv.Itoa(i) }
 
 // termTabBar is the shell pane's tab row, drawn like the ide's: one bordered
-// tab per shell (the setup script's leads when the repo shows it here), the
+// tab per shell (the setup script's sits at the far right when the repo shows it here), the
 // active one open at the bottom, a ✕ on an extra shell — clicking it closes
 // the tab, killing what runs there — and a trailing + that opens another
 // shell. ctrl+←/→ move between them from the keyboard.
@@ -488,12 +488,18 @@ func (m Model) termTabBar(tabs []*termTab, sel, w int, focused bool) []string {
 			label = "shell"
 		}
 		it := tabItem{zone: termTabZoneID(i), label: label, active: i == sel}
-		if t.kind != "shell" && t.kind != "setup" {
+		if t.kind == "setup" {
+			// setup sits at the far right, past the +
+			items = append(items, tabItem{zone: "termtab:new", label: "+"})
+			it.right = true
+		} else if t.kind != "shell" {
 			it.closeZone = "termtab:x"
 		}
 		items = append(items, it)
 	}
-	items = append(items, tabItem{zone: "termtab:new", label: "+"})
+	if len(items) == 0 || !items[len(items)-1].right {
+		items = append(items, tabItem{zone: "termtab:new", label: "+"})
+	}
 	return m.tabBar(w, focused, items)
 }
 

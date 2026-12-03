@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/vt"
 
 	"github.com/markcipolla/treeline/internal/config"
@@ -67,7 +68,7 @@ func tabKinds(tabs []*termTab) []string {
 }
 
 // TestSetupTabLeadsShellPane: with the checkbox on, the shell pane's tab row
-// carries the setup tab first; without it there is only the shell.
+// carries the setup tab last; without it there is only the shell.
 func TestSetupTabLeadsShellPane(t *testing.T) {
 	m := newSetupPaneModel(t, 200, true)
 	if !m.threePane() {
@@ -75,8 +76,8 @@ func TestSetupTabLeadsShellPane(t *testing.T) {
 	}
 	dir := m.claudeDir()
 	kinds := tabKinds(m.termTabsFor(dir))
-	if len(kinds) != 2 || kinds[0] != "setup" || kinds[1] != "shell" {
-		t.Fatalf("tabs = %v, want [setup shell]", kinds)
+	if len(kinds) != 2 || kinds[0] != "shell" || kinds[1] != "setup" {
+		t.Fatalf("tabs = %v, want [shell setup]", kinds)
 	}
 
 	off := newSetupPaneModel(t, 200, false)
@@ -87,7 +88,7 @@ func TestSetupTabLeadsShellPane(t *testing.T) {
 }
 
 // TestCreatedShowsSetupBanner: with the checkbox on, worktree creation brings
-// the setup tab to the front but leaves the script behind its banner.
+// a setup tab but keeps the shell in front and the script behind its banner.
 func TestCreatedShowsSetupBanner(t *testing.T) {
 	m := newSetupPaneModel(t, 200, true)
 	started := false
@@ -107,11 +108,11 @@ func TestCreatedShowsSetupBanner(t *testing.T) {
 		t.Error("the setup script must wait for the banner's button")
 	}
 	tabs := got.termTabs[path]
-	if len(tabs) == 0 || tabs[0].kind != "setup" || tabs[0].sess != nil {
-		t.Fatalf("want an idle setup tab first, got %v", tabKinds(tabs))
+	if len(tabs) != 2 || tabs[0].kind != "shell" || tabs[1].kind != "setup" || tabs[1].sess != nil {
+		t.Fatalf("want [shell, idle setup], got %v", tabKinds(tabs))
 	}
 	if got.termSel[path] != 0 {
-		t.Errorf("active tab = %d, want the setup tab in front", got.termSel[path])
+		t.Errorf("active tab = %d, want the shell in front", got.termSel[path])
 	}
 }
 
@@ -127,7 +128,7 @@ func TestSetupBannerRunsThenTearsDown(t *testing.T) {
 	dir := m.claudeDir()
 	mm, _ := m.focusPane(paneTerm)
 	m = mm.(Model)
-	m.termTabsFor(dir) // materialize the setup tab
+	m.termSel[dir] = len(m.termTabsFor(dir)) - 1 // the setup tab, last
 
 	if body := m.viewPanels(); !strings.Contains(body, "run setup") {
 		t.Error("the idle setup tab should offer to run the script")
@@ -202,34 +203,36 @@ func TestShellTabsAddAndCycle(t *testing.T) {
 	mm, _ = mm.(Model).keyShell(tea.KeyMsg{Type: tea.KeyCtrlT})
 	got := mm.(Model)
 	kinds := tabKinds(got.termTabs[dir])
-	want := []string{"setup", "shell", "shell2"}
+	want := []string{"shell", "shell2", "setup"}
 	if strings.Join(kinds, " ") != strings.Join(want, " ") {
 		t.Fatalf("tabs after ctrl+t = %v, want %v", kinds, want)
 	}
-	if got.termSel[dir] != 2 {
-		t.Fatalf("active tab = %d, want the new shell (2)", got.termSel[dir])
+	if got.termSel[dir] != 1 {
+		t.Fatalf("active tab = %d, want the new shell (1)", got.termSel[dir])
 	}
-	if got.termTabs[dir][2].sess == nil {
+	if got.termTabs[dir][1].sess == nil {
 		t.Fatal("the new tab should have started its shell")
 	}
 
 	mm, _ = got.keyShell(tea.KeyMsg{Type: tea.KeyCtrlRight})
+	mm, _ = mm.(Model).keyShell(tea.KeyMsg{Type: tea.KeyCtrlRight})
 	if sel := mm.(Model).termSel[dir]; sel != 0 {
 		t.Errorf("ctrl+right from the last tab should wrap to 0, got %d", sel)
 	}
 	mm, _ = mm.(Model).keyShell(tea.KeyMsg{Type: tea.KeyCtrlLeft})
+	mm, _ = mm.(Model).keyShell(tea.KeyMsg{Type: tea.KeyCtrlLeft})
 	got = mm.(Model)
-	if sel := got.termSel[dir]; sel != 2 {
-		t.Errorf("ctrl+left should wrap back to the last tab, got %d", sel)
+	if sel := got.termSel[dir]; sel != 1 {
+		t.Errorf("ctrl+left should wrap back round to the new shell, got %d", sel)
 	}
 
 	// the extra shell exits: x gives the tab back
-	got.termTabs[dir][2].sess.exited.Store(true)
+	got.termTabs[dir][1].sess.exited.Store(true)
 	mm, _ = got.keyShell(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
 	got = mm.(Model)
 	kinds = tabKinds(got.termTabs[dir])
-	if strings.Join(kinds, " ") != "setup shell" {
-		t.Errorf("tabs after x = %v, want [setup shell]", kinds)
+	if strings.Join(kinds, " ") != "shell setup" {
+		t.Errorf("tabs after x = %v, want [shell setup]", kinds)
 	}
 }
 
@@ -278,4 +281,20 @@ func containsStr(list []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// TestSetupTabDrawnFarRight: the tab row reads shell, +, then setup pushed
+// to the right edge.
+func TestSetupTabDrawnFarRight(t *testing.T) {
+	m := newSetupPaneModel(t, 200, true)
+	tabs := m.termTabsFor(m.claudeDir())
+	bar := m.termTabBar(tabs, 0, 80, false)
+	mid := ansi.Strip(bar[1])
+	sh, plus, setup := strings.Index(mid, "shell"), strings.Index(mid, "+"), strings.Index(mid, "setup")
+	if !(sh < plus && plus < setup) {
+		t.Fatalf("want shell, +, setup in order, got %q", mid)
+	}
+	if w := ansi.StringWidth(mid); w != 80 || !strings.HasSuffix(mid, "│") {
+		t.Errorf("setup should end at the right edge (w=%d): %q", w, mid)
+	}
 }
