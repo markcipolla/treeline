@@ -43,6 +43,7 @@ var (
 	keyGenMsg    = key.NewBinding(key.WithKeys("ctrl+g"), key.WithHelp("ctrl+g", "generate message"))
 	keyTermEsc   = key.NewBinding(key.WithKeys("ctrl+q"), key.WithHelp("ctrl+q", "next pane"))
 	keyTermTabs  = key.NewBinding(key.WithKeys("ctrl+t"), key.WithHelp("ctrl+t/ctrl+→", "shell tabs"))
+	keyPanes     = key.NewBinding(key.WithKeys("I", "G", "S"), key.WithHelp("I/G/S", "hide ide/git/shell"))
 	keySettingsK = key.NewBinding(key.WithKeys(","), key.WithHelp(",", "settings"))
 	keyIDEOpen   = key.NewBinding(key.WithKeys("enter"), key.WithHelp("enter", "open/fold"))
 	keyIDEEdit   = key.NewBinding(key.WithKeys("e"), key.WithHelp("e", "edit"))

@@ -33,6 +33,9 @@ type Config struct {
 	// through `sh -c` so flags, quoting and env vars all work. Empty means
 	// DefaultAgent.
 	AgentCommand string `json:"agent_command,omitempty"`
+	// Panes picks which work panes show at launch. Each is on unless set
+	// to false; the issues list toggles them for the session (I, G, S).
+	Panes PanesConfig `json:"panes,omitzero"`
 	// Repos remembers primary checkouts by name (e.g. "monorepo"), so
 	// treeline can be launched anywhere, list every repo's worktrees, and
 	// offer a repo picker when creating one.
@@ -59,6 +62,16 @@ func (c *Config) Persist() bool {
 func (c *Config) Icons() bool {
 	return c.FileIcons == nil || *c.FileIcons
 }
+
+// PanesConfig is the default visibility of the hideable panes.
+type PanesConfig struct {
+	IDE   *bool `json:"ide,omitempty"`
+	Git   *bool `json:"git,omitempty"`
+	Shell *bool `json:"shell,omitempty"`
+}
+
+// On reports whether an unset-means-on flag is on.
+func On(b *bool) bool { return b == nil || *b }
 
 // RepoConfig is a registered repository: its primary checkout plus optional
 // lifecycle hooks, each run with `sh -c` inside the worktree. Setup runs

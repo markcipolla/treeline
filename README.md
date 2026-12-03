@@ -291,7 +291,8 @@ they always did: the programs are killed when treeline exits. Set
   "branch_types": ["feature", "bugfix", "hotfix", "chore"],
   "slug_max_len": 48,
   "persist_sessions": true,
-  "agent_command": "claude --dangerously-skip-permissions"
+  "agent_command": "claude --dangerously-skip-permissions",
+  "panes": { "ide": true, "git": true, "shell": false }
 }
 ```
 
@@ -333,4 +334,7 @@ tab is its own tmux session. The config lives at
 type-picker options; `slug_max_len` caps the
 slug generated from issue titles; `persist_sessions` (default on wherever
 tmux is installed) keeps the claude and shell panes alive between launches —
-see [Background sessions](#background-sessions).
+see [Background sessions](#background-sessions). `panes` picks which of
+the ide, git and shell panes show at launch (each defaults to on; toggle
+them in `,` settings too); `I`, `G` and `S` on the issues list hide or show
+them for the session, and the panes left take the room.

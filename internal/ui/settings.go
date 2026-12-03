@@ -25,8 +25,37 @@ func (m Model) settingsNames() []string {
 	return names
 }
 
-// The settings list puts the agent command on row 0, the repos below it.
-const agentRow = 0
+// The settings list puts the agent command on row 0, the pane toggles under
+// it, the repos below them.
+const (
+	agentRow     = 0
+	firstRepoRow = 1 + len(settingsPanes)
+)
+
+// settingsPanes are the hideable panes, as their settings rows list them.
+var settingsPanes = [...]struct {
+	name string
+	pane int
+}{{"ide", paneIDE}, {"git", paneDiff}, {"shell", paneTerm}}
+
+// paneFlag is the config field holding a pane's launch visibility.
+func paneFlag(c *config.Config, p int) **bool {
+	switch p {
+	case paneIDE:
+		return &c.Panes.IDE
+	case paneDiff:
+		return &c.Panes.Git
+	}
+	return &c.Panes.Shell
+}
+
+// hiddenPanes is the launch visibility the config asks for.
+func hiddenPanes(c *config.Config) (h [paneCount]bool) {
+	for _, sp := range settingsPanes {
+		h[sp.pane] = !config.On(*paneFlag(c, sp.pane))
+	}
+	return h
+}
 
 // agentName is the program a command line runs, for labels.
 func agentName(cmd string) string {
@@ -48,7 +77,7 @@ func (m Model) keySettings(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.agentEdit {
 		return m.keyAgentEdit(k)
 	}
-	repo := m.settingsIdx - 1 // -1 while the agent row is selected
+	repo := m.settingsIdx - firstRepoRow // negative on the agent and pane rows
 	switch k.String() {
 	case "esc", "q":
 		m.screen = scrMain
@@ -58,10 +87,24 @@ func (m Model) keySettings(k tea.KeyMsg) (tea.Model, tea.Cmd) {
 			m.settingsIdx--
 		}
 	case "down", "j":
-		if m.settingsIdx < len(names) {
+		if m.settingsIdx < len(names)+firstRepoRow-1 {
 			m.settingsIdx++
 		}
-	case "enter", "e":
+	case "enter", "e", " ":
+		if m.settingsIdx > agentRow && repo < 0 {
+			// a pane row: flip its launch default, and show/hide it now too
+			p := settingsPanes[m.settingsIdx-1].pane
+			f := paneFlag(m.cfg, p)
+			on := !config.On(*f)
+			*f = &on
+			if m.hidden[p] == on {
+				m.togglePane(p)
+			}
+			if err := m.cfg.Save(); err != nil {
+				m.err = err
+			}
+			return m, nil
+		}
 		if repo < 0 {
 			m.agentInput.SetValue(m.cfg.AgentCommand)
 			m.agentInput.CursorEnd()
@@ -237,6 +280,19 @@ func (m Model) viewSettings() string {
 			b.WriteString("  " + line + "\n")
 		}
 	}
+	b.WriteString("\n" + dimStyle.Render("panes — shown at launch; I, G and S on the issues list hide them for the session") + "\n")
+	for i, sp := range settingsPanes {
+		box := "[ ]"
+		if config.On(*paneFlag(m.cfg, sp.pane)) {
+			box = "[x]"
+		}
+		line := box + " " + sp.name
+		if m.settingsIdx == i+1 {
+			b.WriteString(cursorStyle.Render("❯ ") + okStyle.Render(line) + "\n")
+		} else {
+			b.WriteString("  " + line + "\n")
+		}
+	}
 	b.WriteString("\n" + dimStyle.Render("repos") + "\n")
 	names := m.settingsNames()
 	if len(names) == 0 {
@@ -255,7 +311,7 @@ func (m Model) viewSettings() string {
 			marks += " ⌫cleanup"
 		}
 		line := padRight(n, 16) + rc.Path + dimStyle.Render(marks)
-		if i+1 == m.settingsIdx {
+		if i+firstRepoRow == m.settingsIdx {
 			b.WriteString(cursorStyle.Render("❯ ") + okStyle.Render(line) + "\n")
 		} else {
 			b.WriteString("  " + line + "\n")
